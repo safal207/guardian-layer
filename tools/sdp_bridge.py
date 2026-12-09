@@ -12,6 +12,7 @@ from jsonschema.exceptions import ValidationError
 
 from tools.causal_guardian import _validate, case_digest, evaluate_causal_case
 from tools.guardian_policy import build_carecase, load_policy_pack
+from tools.evidence_provenance import ProvenanceError, verify_provenance
 
 
 def _unique_object(pairs):
@@ -37,6 +38,8 @@ def evaluate_signal_with_sdp(
     *,
     sdp_binary: Path,
     timeout: float = 15,
+    attestations: list | None = None,
+    trusted_keys: dict | None = None,
 ) -> dict[str, Any]:
     """Trusted local inputs only. Never executes the proposed intervention."""
     def hold(reason):
@@ -52,6 +55,9 @@ def evaluate_signal_with_sdp(
             return hold("task_signal_mismatch")
         if task["required_scale"] != "Pico":
             return hold("pico_required")
+        if attestations is None or trusted_keys is None:
+            return hold("provenance_required")
+        verify_provenance(signal, descent, attestations, trusted_keys)
         payload = json.dumps(descent, allow_nan=False)
         binary = sdp_binary.resolve(strict=True)
         with tempfile.TemporaryDirectory() as directory:
@@ -82,6 +88,8 @@ def evaluate_signal_with_sdp(
         ]
         if report.get("evidence") != expected:
             return hold("sdp_evidence_mismatch")
+        # Check expiry again after the subprocess, before any proposal.
+        verify_provenance(signal, descent, attestations, trusted_keys)
         report["case_id"] = case["id"]
         report["case_digest"] = case_digest(case)
         return evaluate_causal_case(case, report)
@@ -89,7 +97,9 @@ def evaluate_signal_with_sdp(
         return hold("sdp_timeout")
     except (OSError, subprocess.SubprocessError):
         return hold("sdp_process_failed")
-    except (ValueError, KeyError, TypeError, ValidationError):
+    except ProvenanceError as error:
+        return hold(f"provenance:{error}")
+    except (ValueError, KeyError, TypeError, AttributeError, ValidationError):
         return hold("invalid_input_or_report")
 
 
@@ -98,11 +108,15 @@ def main():
     parser.add_argument("--signal", type=Path, required=True)
     parser.add_argument("--descent", type=Path, required=True)
     parser.add_argument("--sdp-binary", type=Path, required=True)
+    parser.add_argument("--attestations", type=Path, required=True)
+    parser.add_argument("--trusted-keys", type=Path, required=True)
     args = parser.parse_args()
     try:
         result = evaluate_signal_with_sdp(
             _parse(args.signal.read_bytes()), _parse(args.descent.read_bytes()),
             sdp_binary=args.sdp_binary,
+            attestations=_parse(args.attestations.read_bytes()),
+            trusted_keys=_parse(args.trusted_keys.read_bytes()),
         )
     except (OSError, ValueError):
         result = {"decision": "HOLD", "reason": "invalid_input", "execution_authorized": False}

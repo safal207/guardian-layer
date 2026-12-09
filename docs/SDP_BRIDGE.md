@@ -8,14 +8,13 @@ task/scales/evidence metadata, and binds the report to the generated snapshot.
 It returns PROPOSE/HOLD/REJECT only; execution_authorized is always false.
 
 ```bash
-python -m tools.sdp_bridge --signal signal.json --descent descent.json --sdp-binary /path/to/sdp-cli
+python -m tools.sdp_bridge --signal signal.json --descent descent.json --sdp-binary /path/to/sdp-cli --attestations attestations.json --trusted-keys trusted-keys.json
 ```
 
 A subprocess failure or malformed report yields HOLD. The timeout is 15 seconds by
 default. The post-capture size check is not a memory sandbox. Only trusted local
 binaries and input are supported. Matching identifiers are not proof that evidence
-is true or that a hypothesis causes the observed issue. Authentic provenance and
-action authorization are still future work.
+is true or that a hypothesis causes the observed issue. Evidence attestations are now required; see [EVIDENCE_PROVENANCE.md](EVIDENCE_PROVENANCE.md). Production collection and action authorization remain future work.
 
 CI builds the SDP CLI from an explicit commit and runs the Python suite including
 a real Rust subprocess replay of a synthetic fixture. No production service or
