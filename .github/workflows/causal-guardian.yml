@@ -1,0 +1,43 @@
+name: Causal Guardian integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: safal207/Scale-Descent-Protocol-SDP
+          ref: 025a4b0d961fa6d55da2249513d153d53ab808a7
+          path: sdp-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: safal207/Causal-Memory-Layer
+          ref: 2d961896ca527e44f57b240041f173106821563d
+          path: cml-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: safal207/T-Trace
+          ref: ff18464b9db6453c5884388272080d8aabe551b4
+          path: ttrace-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: cargo build --manifest-path sdp-source/Cargo.toml -p sdp-cli
+      - run: pip install -r tools/requirements.txt ./cml-source ./ttrace-source
+      - name: Run offline gate and cross-language replay
+        env:
+          SDP_BINARY: ${{ github.workspace }}/sdp-source/target/debug/sdp-cli
+        run: python -m unittest discover -s tools/tests -p "test_*.py" -v
