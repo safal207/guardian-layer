@@ -25,3 +25,15 @@ processes are assumed. No production service or actual patch execution is enable
 
 CI uses pinned source revisions of all three upstream components and tests synthetic
 positive and negative cases, including a real four-project replay.
+
+## Offline verification
+
+```bash
+python -m tools.causal_audit ./audit/<run-id>
+python -m tools.causal_audit ./audit/<run-id> --expected-manifest-sha256 <trusted-digest>
+```
+
+The audited bridge returns the manifest SHA-256. Save it separately in a trusted
+location to detect coordinated modifications of the bundle. Without an external
+digest, PASS only means internal consistency. Verification is read-only and
+returns exit code 1 on invalid input. A manifest hash is not a signature.

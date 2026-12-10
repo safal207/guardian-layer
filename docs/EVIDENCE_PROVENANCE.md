@@ -21,7 +21,7 @@ Run:
 ```bash
 python -m tools.sdp_bridge --signal signal.json --descent descent.json \
   --sdp-binary /path/to/sdp-cli --attestations attestations.json \
-  --trusted-keys /operator-controlled/trusted-keys.json
+  --trusted-keys /operator-controlled/trusted-keys.json --audit-dir ./audit
 ```
 
 This is a local trust model. A trusted key can attest false observations, a valid

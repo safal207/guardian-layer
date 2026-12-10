@@ -1,6 +1,7 @@
 """Export and validate a bounded CML/T-Trace decision bundle; no execution."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tools.evidence_provenance import digest
-from tools.sdp_bridge import evaluate_signal_with_sdp
+from tools.sdp_bridge import _parse, evaluate_signal_with_sdp
 
 
 def _hold(reason):
@@ -43,7 +44,8 @@ def validate_bundle(cml, trace):
                 or right["type"] != expected_type or right.get("payload") != payload
                 or payload.get("run_id") != thread
                 or left["action"] != stage
-                or right.get("record_sha256") != digest(left)):
+                or right.get("record_sha256") != digest(left)
+                or right["ts"] != datetime.fromtimestamp(left["timestamp"] / 1e9, tz=timezone.utc).isoformat()):
             raise ValueError("cross-source mismatch")
         if index and left["timestamp"] < cml[index-1]["timestamp"]:
             raise ValueError("nonmonotonic CML timestamps")
@@ -58,8 +60,12 @@ def validate_bundle(cml, trace):
         raise ValueError("decision mismatch")
     if decision.get("decision") not in {"PROPOSE", "HOLD", "REJECT"}:
         raise ValueError("invalid decision")
-    if decision["decision"] == "PROPOSE" and stages[:-2] != prefix:
-        raise ValueError("proposal missing prerequisites")
+    if decision["decision"] == "PROPOSE":
+        if stages[:-2] != prefix:
+            raise ValueError("proposal missing prerequisites")
+        if (cml[1]["object"]["details"].get("gate") != "green"
+                or cml[3]["object"]["details"].get("sdp_decision") != "Commit"):
+            raise ValueError("proposal contradicts recorded gate")
     return {"cml": "PASS", "ttrace": "PASS", "cross_links": "PASS"}
 
 
@@ -109,8 +115,63 @@ def evaluate_with_audit(signal, descent, *, audit_dir: Path, **kwargs):
             manifest = {"schema_version": "0.1", "run_id": run_id, "records": len(cml),
                         "checks": checks, "sha256": hashes, "decision": outcome}
             (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            verified = verify_saved_bundle(staging)
             destination = audit_dir / run_id
             staging.rename(destination)
-        return {**outcome, "audit_run_id": run_id, "audit": checks}
+        return {**outcome, "audit_run_id": run_id, "audit": checks,
+                "manifest_sha256": verified["manifest_sha256"]}
     except (OSError, ValueError, TypeError, KeyError, ImportError, AttributeError, RuntimeError):
         return _hold("audit_unavailable_or_invalid")
+
+def verify_saved_bundle(directory: Path, *, expected_manifest_sha256: str | None = None):
+    """Recheck a saved bundle. An external digest is optional, not inferred."""
+    directory = Path(directory)
+    raw_manifest = (directory / "manifest.json").read_bytes()
+    manifest_sha256 = hashlib.sha256(raw_manifest).hexdigest()
+    if expected_manifest_sha256 is not None and manifest_sha256 != expected_manifest_sha256:
+        raise ValueError("manifest digest mismatch")
+    manifest = _parse(raw_manifest)
+    if (not isinstance(manifest, dict)
+            or set(manifest) != {"schema_version", "run_id", "records", "checks", "sha256", "decision"}
+            or manifest["schema_version"] != "0.1"
+            or type(manifest["records"]) is not int
+            or manifest["records"] < 3
+            or set(manifest["sha256"]) != {"cml.jsonl", "ttrace.jsonl"}):
+        raise ValueError("invalid manifest")
+    data = []
+    for name in ("cml.jsonl", "ttrace.jsonl"):
+        raw = (directory / name).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != manifest["sha256"][name]:
+            raise ValueError("file digest mismatch")
+        records = [_parse(line) for line in raw.splitlines()]
+        if len(records) != manifest["records"]:
+            raise ValueError("record count mismatch")
+        data.append(records)
+    checks = validate_bundle(*data)
+    if (manifest["run_id"] != data[1][0]["thread_id"]
+            or manifest["decision"] != data[0][-1]["object"]["details"]
+            or manifest["checks"] != checks):
+        raise ValueError("manifest metadata mismatch")
+    return {"status": "PASS", "run_id": manifest["run_id"], "checks": checks,
+            "manifest_sha256": manifest_sha256,
+            "external_digest_matched": expected_manifest_sha256 is not None,
+            "execution_authorized": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Verify a saved Causal Guardian audit bundle")
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--expected-manifest-sha256")
+    args = parser.parse_args()
+    try:
+        result = verify_saved_bundle(args.directory,
+                                     expected_manifest_sha256=args.expected_manifest_sha256)
+    except (OSError, ValueError, TypeError, KeyError, ImportError, AttributeError, RuntimeError):
+        print(json.dumps({"status": "FAIL", "execution_authorized": False}))
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

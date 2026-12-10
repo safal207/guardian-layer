@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.causal_audit import evaluate_with_audit, validate_bundle
+from tools.causal_audit import evaluate_with_audit, validate_bundle, verify_saved_bundle
+from tools.evidence_provenance import digest
 import test_sdp_bridge
 
 
@@ -90,6 +91,60 @@ class AuditIntegrationTests(unittest.TestCase):
         outcome = self.evaluate()
         self.assertEqual(outcome["decision"], "HOLD")
         self.assertFalse(outcome["execution_authorized"])
+
+
+    def test_saved_bundle_verification(self):
+        outcome = self.evaluate()
+        result = verify_saved_bundle(self.root / outcome["audit_run_id"],
+                                     expected_manifest_sha256=outcome["manifest_sha256"])
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["external_digest_matched"])
+        self.assertFalse(result["execution_authorized"])
+
+    def test_wrong_external_manifest_digest(self):
+        outcome = self.evaluate()
+        with self.assertRaises(ValueError):
+            verify_saved_bundle(self.root / outcome["audit_run_id"],
+                                expected_manifest_sha256="0" * 64)
+
+    def test_saved_file_tampering(self):
+        outcome = self.evaluate()
+        folder = self.root / outcome["audit_run_id"]
+        with (folder / "cml.jsonl").open("a") as stream:
+            stream.write("\n")
+        with self.assertRaises(ValueError):
+            verify_saved_bundle(folder)
+
+    def test_saved_manifest_metadata_tampering(self):
+        outcome = self.evaluate()
+        folder = self.root / outcome["audit_run_id"]
+        path = folder / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["decision"]["decision"] = "HOLD"
+        path.write_text(json.dumps(manifest))
+        with self.assertRaises(ValueError):
+            verify_saved_bundle(folder)
+
+    def test_cross_link_timestamp_mismatch(self):
+        cml, trace = self.records(self.evaluate())
+        trace[-1]["ts"] = "2099-01-01T00:00:00+00:00"
+        with self.assertRaises(ValueError):
+            validate_bundle(cml, trace)
+
+    def test_proposal_contradicts_policy(self):
+        cml, trace = self.records(self.evaluate())
+        cml[1]["object"]["details"]["gate"] = "red"
+        trace[1]["payload"] = copy.deepcopy(cml[1]["object"])
+        trace[1]["record_sha256"] = digest(cml[1])
+        with self.assertRaises(ValueError):
+            validate_bundle(cml, trace)
+
+    def test_invalid_sdp_schema_not_marked_verified(self):
+        self.fixture.report["unexpected"] = True
+        outcome = self.evaluate()
+        self.assertEqual(outcome["decision"], "HOLD")
+        cml, _ = self.records(outcome)
+        self.assertNotIn("sdp_report_verified", [x["object"]["stage"] for x in cml])
 
     @unittest.skipUnless(os.environ.get("SDP_BINARY"), "requires built SDP CLI")
     def test_real_four_project_replay(self):

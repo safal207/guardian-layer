@@ -99,6 +99,7 @@ def evaluate_signal_with_sdp(
         verify_provenance(signal, descent, attestations, trusted_keys)
         report["case_id"] = case["id"]
         report["case_digest"] = case_digest(case)
+        _validate(report, "causal-care-case.schema.json")
         record("sdp_report_verified", {"report_digest": case_digest(report), "sdp_decision": report["decision"]})
         return evaluate_causal_case(case, report)
     except subprocess.TimeoutExpired:
