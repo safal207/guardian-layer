@@ -6,7 +6,7 @@ import json
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from jsonschema.exceptions import ValidationError
 
@@ -40,15 +40,21 @@ def evaluate_signal_with_sdp(
     timeout: float = 15,
     attestations: list | None = None,
     trusted_keys: dict | None = None,
+    _record: Callable[[str, dict], None] | None = None,
 ) -> dict[str, Any]:
     """Trusted local inputs only. Never executes the proposed intervention."""
     def hold(reason):
         return {"decision": "HOLD", "reason": reason, "execution_authorized": False}
 
+    def record(stage, details):
+        if _record is not None:
+            _record(stage, details)
+
     try:
         _validate(signal, "signals.schema.json")
         case = build_carecase(signal, load_policy_pack())
         _validate(case, "care-case.schema.json")
+        record("policy_evaluated", {"case_digest": case_digest(case), "gate": case["policy_gate"]})
         task = descent["task"]
         # The trusted task must explicitly refer to the current operational signal.
         if task["task_id"] != signal["id"]:
@@ -58,6 +64,7 @@ def evaluate_signal_with_sdp(
         if attestations is None or trusted_keys is None:
             return hold("provenance_required")
         verify_provenance(signal, descent, attestations, trusted_keys)
+        record("provenance_verified", {"attestation_count": len(attestations)})
         payload = json.dumps(descent, allow_nan=False)
         binary = sdp_binary.resolve(strict=True)
         with tempfile.TemporaryDirectory() as directory:
@@ -92,6 +99,7 @@ def evaluate_signal_with_sdp(
         verify_provenance(signal, descent, attestations, trusted_keys)
         report["case_id"] = case["id"]
         report["case_digest"] = case_digest(case)
+        record("sdp_report_verified", {"report_digest": case_digest(report), "sdp_decision": report["decision"]})
         return evaluate_causal_case(case, report)
     except subprocess.TimeoutExpired:
         return hold("sdp_timeout")
@@ -110,13 +118,16 @@ def main():
     parser.add_argument("--sdp-binary", type=Path, required=True)
     parser.add_argument("--attestations", type=Path, required=True)
     parser.add_argument("--trusted-keys", type=Path, required=True)
+    parser.add_argument("--audit-dir", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = evaluate_signal_with_sdp(
+        from tools.causal_audit import evaluate_with_audit
+        result = evaluate_with_audit(
             _parse(args.signal.read_bytes()), _parse(args.descent.read_bytes()),
             sdp_binary=args.sdp_binary,
             attestations=_parse(args.attestations.read_bytes()),
             trusted_keys=_parse(args.trusted_keys.read_bytes()),
+            audit_dir=args.audit_dir,
         )
     except (OSError, ValueError):
         result = {"decision": "HOLD", "reason": "invalid_input", "execution_authorized": False}
