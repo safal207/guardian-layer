@@ -1,0 +1,8 @@
+{
+  "id": "call_demo",
+  "type": "function",
+  "function": {
+    "name": "review_web_performance",
+    "arguments": "{\"signal_id\":\"2c1b0e57-2fd2-4f71-8c52-69a1e0f9f1f7\",\"scope\":\"critical rendering path\"}"
+  }
+}

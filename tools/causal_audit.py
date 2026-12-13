@@ -69,7 +69,7 @@ def validate_bundle(cml, trace):
     return {"cml": "PASS", "ttrace": "PASS", "cross_links": "PASS"}
 
 
-def evaluate_with_audit(signal, descent, *, audit_dir: Path, **kwargs):
+def evaluate_with_audit(signal, descent, *, audit_dir: Path, agent_proposal_sha256=None, **kwargs):
     """Record actual bridge milestones, validate both views, then publish together."""
     cml, trace = [], []
     run_id = str(uuid.uuid4())
@@ -97,7 +97,13 @@ def evaluate_with_audit(signal, descent, *, audit_dir: Path, **kwargs):
 
     try:
         # Store only hashes, stage labels and decision metadata, not raw observations or keys.
-        record("signal_received", {"signal_sha256": digest(signal), "descent_sha256": digest(descent)})
+        initial = {"signal_sha256": digest(signal), "descent_sha256": digest(descent)}
+        if agent_proposal_sha256 is not None:
+            if (not isinstance(agent_proposal_sha256, str) or len(agent_proposal_sha256) != 64
+                    or any(c not in "0123456789abcdef" for c in agent_proposal_sha256)):
+                raise ValueError("invalid agent proposal digest")
+            initial["agent_proposal_sha256"] = agent_proposal_sha256
+        record("signal_received", initial)
         outcome = evaluate_signal_with_sdp(signal, descent, _record=record, **kwargs)
         record("decision", outcome.copy())
         record("decision_recorded", outcome.copy())
