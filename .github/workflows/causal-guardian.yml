@@ -41,3 +41,27 @@ jobs:
         env:
           SDP_BINARY: ${{ github.workspace }}/sdp-source/target/debug/sdp-cli
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
+      - name: Build isolated local-model experiment
+        run: |
+          set -eu
+          context="$(mktemp -d)"
+          cp -r tools interfaces policy examples "$context/"
+          cp sdp-source/target/debug/sdp-cli "$context/sdp-cli"
+          mkdir "$context/cml-source" "$context/ttrace-source"
+          git -C cml-source archive HEAD | tar -x -C "$context/cml-source"
+          git -C ttrace-source archive HEAD | tar -x -C "$context/ttrace-source"
+          docker build --file experiments/local-agent/Dockerfile --tag causal-guardian-local-pilot "$context"
+          rm -rf "$context"
+      - name: Run real model without network or tool dispatch
+        run: |
+          set -o pipefail
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pids-limit 128 --cpus 2 --memory 3g \
+            --user 65534:65534 --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            causal-guardian-local-pilot | tee local-agent-result.json
+      - name: Save synthetic experiment evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: causal-guardian-local-agent
+          path: local-agent-result.json
+          if-no-files-found: error
